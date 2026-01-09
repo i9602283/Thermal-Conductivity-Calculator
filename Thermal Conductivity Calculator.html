@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multi-layer Thermal Conductivity Calculator</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load React, ReactDOM, Babel -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- Load Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap');
+        
+        :root {
+            --font-main: 'Inter', system-ui, -apple-system, sans-serif;
+            --font-mono: 'JetBrains Mono', 'ui-monospace', 'SFMono-Regular', monospace;
+        }
+
+        body { 
+            font-family: var(--font-main);
+            -webkit-font-smoothing: antialiased;
+        }
+        
+        .font-mono { font-family: var(--font-mono) !important; }
+        
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        
+        /* Drag and Drop Styles */
+        .drag-ghost { opacity: 0.4; background-color: #f1f5f9; }
+        
+        /* Ensure inputs are clearly clickable over draggable rows */
+        input { position: relative; z-index: 10; }
+        
+        .preview-layer:hover { z-index: 50; }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useMemo, useEffect } = React;
+
+        // Icon Component (Lucide Icons)
+        const Icon = ({ name, size = 18, className = "" }) => {
+            useEffect(() => {
+                if (window.lucide) { window.lucide.createIcons(); }
+            }, [name]);
+            return <i data-lucide={name} style={{width: size, height: size}} className={className}></i>;
+        };
+
+        const App = () => {
+            const [layers, setLayers] = useState([
+                { id: 1, name: 'Mylar', t: 0.2, k_solid: 0.2, k_fluid: 0.026, phi: 0.7276, color: 'bg-blue-100' },
+                { id: 2, name: 'Air gap', t: 0.05, k_solid: 0.026, k_fluid: 0.026, phi: 0, color: 'bg-white' },
+                { id: 3, name: 'Plate', t: 0.2, k_solid: 16.3, k_fluid: 0.026, phi: 0.7276, color: 'bg-slate-300' },
+                { id: 4, name: 'Mem', t: 0.25, k_solid: 0.2, k_fluid: 0.026, phi: 0, color: 'bg-yellow-100' },
+            ]);
+
+            const [draggedIndex, setDraggedIndex] = useState(null);
+
+            const updateLayer = (id, field, value) => {
+                let newValue = value;
+                // Enforce non-negative numbers for numeric fields
+                if (['t', 'k_solid', 'k_fluid', 'phi'].includes(field)) {
+                    const num = parseFloat(value);
+                    if (!isNaN(num)) {
+                        newValue = Math.max(0, num);
+                    }
+                }
+                setLayers(layers.map(l => l.id === id ? { ...l, [field]: newValue } : l));
+            };
+
+            const addLayer = () => {
+                const newId = Date.now();
+                const colors = ['bg-blue-100', 'bg-green-100', 'bg-purple-100', 'bg-orange-100', 'bg-pink-100'];
+                setLayers([...layers, { 
+                    id: newId, 
+                    name: `New Layer`, 
+                    t: 0.1, 
+                    k_solid: 1.0, 
+                    k_fluid: 0.026, 
+                    phi: 0, 
+                    color: colors[layers.length % colors.length] 
+                }]);
+            };
+
+            const removeLayer = (id) => {
+                setLayers(layers.filter(l => l.id !== id));
+            };
+
+            // Prevent negative sign input
+            const preventNegative = (e) => {
+                if (e.key === '-' || e.key === 'e') {
+                    e.preventDefault();
+                }
+            };
+
+            // Drag and Drop Handlers
+            const onDragStart = (e, index) => {
+                // CRITICAL FIX: Do not start drag if interacting with an input
+                // This fixes the issue where clicking spin buttons triggered drag/navigation
+                if (e.target.tagName === 'INPUT') {
+                    e.preventDefault();
+                    return;
+                }
+                
+                setDraggedIndex(index);
+                e.dataTransfer.effectAllowed = "move";
+                // Optional: set custom drag image if needed
+            };
+
+            const onDragOver = (e, index) => {
+                e.preventDefault();
+            };
+
+            const onDrop = (e, index) => {
+                if (draggedIndex === null) return;
+                const newLayers = [...layers];
+                const draggedItem = newLayers[draggedIndex];
+                newLayers.splice(draggedIndex, 1);
+                newLayers.splice(index, 0, draggedItem);
+                setLayers(newLayers);
+                setDraggedIndex(null);
+            };
+
+            const results = useMemo(() => {
+                let totalT = 0;
+                let sumT_Kz = 0;
+                let sumT_Kxy = 0;
+
+                const processedLayers = layers.map(l => {
+                    const phi = parseFloat(l.phi) || 0;
+                    const t = parseFloat(l.t) || 0;
+                    const ks = parseFloat(l.k_solid) || 0;
+                    const kf = parseFloat(l.k_fluid) || 0;
+                    const sqrtPhi = Math.sqrt(phi);
+
+                    const kz = (1 - phi) * ks + phi * kf;
+                    let kxy;
+                    if (phi === 0) {
+                        kxy = ks;
+                    } else {
+                        const seriesPart = (ks * kf) / ((1 - sqrtPhi) * kf + sqrtPhi * ks || 1e-9);
+                        kxy = (1 - sqrtPhi) * ks + sqrtPhi * seriesPart;
+                    }
+
+                    totalT += t;
+                    if (kz > 0) sumT_Kz += (t / kz);
+                    sumT_Kxy += (t * kxy);
+                    return { ...l, kz, kxy, phiValue: phi };
+                });
+
+                const finalKz = totalT / sumT_Kz || 0;
+                const finalKxy = sumT_Kxy / totalT || 0;
+                return { processedLayers, totalT, finalKz, finalKxy };
+            }, [layers]);
+
+            return (
+                <div className="min-h-screen p-4 md:p-8">
+                    <header className="max-w-6xl mx-auto mb-8 flex items-center justify-between">
+                        <div>
+                            <h1 className="text-3xl font-bold text-slate-900 flex items-center gap-2">
+                                <Icon name="layers" className="text-blue-600" /> Thermal Conductivity Calculator
+                            </h1>
+                            <p className="text-slate-500 mt-1">Multi-layer Analysis & Effective Property Estimation</p>
+                        </div>
+                    </header>
+
+                    <main className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-3 gap-8 text-sm">
+                        <div className="lg:col-span-2 space-y-4">
+                            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                                <div className="p-4 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
+                                    <h2 className="font-bold flex items-center gap-2 text-slate-700"><Icon name="settings-2"/> Layer Configuration</h2>
+                                    <button onClick={addLayer} className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition-all active:scale-95 shadow-sm">
+                                        <Icon name="plus" size={14}/> Add Layer
+                                    </button>
+                                </div>
+                                <div className="overflow-x-auto">
+                                    <table className="w-full text-left">
+                                        <thead>
+                                            <tr className="text-[11px] font-semibold tracking-tight text-slate-500 bg-slate-50/50 border-b border-slate-100">
+                                                <th className="p-4 w-10"></th>
+                                                <th className="p-4">Name</th>
+                                                <th className="p-4 text-center">Thickness (mm)</th>
+                                                <th className="p-4 text-center">K_solid (W/m·K)</th>
+                                                <th className="p-4 text-center">K_fluid (W/m·K)</th>
+                                                <th className="p-4 text-center">Open Ratio φ</th>
+                                                <th className="p-4 text-right pr-6">Actions</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-slate-100">
+                                            {layers.map((layer, index) => (
+                                                <tr 
+                                                    key={layer.id} 
+                                                    draggable
+                                                    onDragStart={(e) => onDragStart(e, index)}
+                                                    onDragOver={(e) => onDragOver(e, index)}
+                                                    onDrop={(e) => onDrop(e, index)}
+                                                    className={`group transition-colors ${draggedIndex === index ? 'drag-ghost' : 'hover:bg-slate-50/50'}`}
+                                                >
+                                                    <td className="p-4 text-slate-300 group-hover:text-slate-400 cursor-grab active:cursor-grabbing">
+                                                        <Icon name="grip-vertical" size={16} />
+                                                    </td>
+                                                    <td className="p-4">
+                                                        <div className="flex items-center gap-2">
+                                                            <div className={`w-3 h-3 rounded-full ${layer.color} border border-slate-200 shadow-inner shrink-0`}></div>
+                                                            <input type="text" value={layer.name} onChange={(e) => updateLayer(layer.id, 'name', e.target.value)} className="w-full bg-transparent outline-none font-semibold text-slate-700 border-b border-transparent focus:border-blue-500"/>
+                                                        </div>
+                                                    </td>
+                                                    <td className="p-4 text-center">
+                                                        <input 
+                                                            type="number" min="0" onKeyDown={preventNegative}
+                                                            value={layer.t} step="0.01" 
+                                                            onChange={(e) => updateLayer(layer.id, 't', e.target.value)} 
+                                                            className="w-20 bg-slate-100 rounded px-2 py-1 text-center font-mono text-slate-700 border border-transparent focus:border-blue-500 focus:bg-white transition-colors"
+                                                        />
+                                                    </td>
+                                                    <td className="p-4 text-center">
+                                                        <input 
+                                                            type="number" min="0" onKeyDown={preventNegative}
+                                                            value={layer.k_solid} step="0.1" 
+                                                            onChange={(e) => updateLayer(layer.id, 'k_solid', e.target.value)} 
+                                                            className="w-20 bg-slate-100 rounded px-2 py-1 text-center font-mono text-slate-700 border border-transparent focus:border-blue-500 focus:bg-white transition-colors"
+                                                        />
+                                                    </td>
+                                                    <td className="p-4 text-center">
+                                                        <input 
+                                                            type="number" min="0" onKeyDown={preventNegative}
+                                                            value={layer.k_fluid} step="0.001" 
+                                                            onChange={(e) => updateLayer(layer.id, 'k_fluid', e.target.value)} 
+                                                            className="w-20 bg-slate-100 rounded px-2 py-1 text-center font-mono text-slate-700 border border-transparent focus:border-blue-500 focus:bg-white transition-colors"
+                                                        />
+                                                    </td>
+                                                    <td className="p-4 text-center">
+                                                        <input 
+                                                            type="number" min="0" max="1" onKeyDown={preventNegative}
+                                                            value={layer.phi} step="0.01" 
+                                                            onChange={(e) => updateLayer(layer.id, 'phi', e.target.value)} 
+                                                            className="w-20 bg-slate-100 rounded px-2 py-1 text-center font-mono text-slate-700 border border-transparent focus:border-blue-500 focus:bg-white transition-colors"
+                                                        />
+                                                    </td>
+                                                    <td className="p-4 text-right pr-6">
+                                                        <button onClick={() => removeLayer(layer.id)} className="text-slate-300 hover:text-red-500 p-1 transition-colors"><Icon name="trash-2" size={16}/></button>
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                            <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 flex gap-3 text-xs text-blue-800 shadow-sm">
+                                <Icon name="info" className="text-blue-500 shrink-0 mt-0.5" size={16}/>
+                                <div className="space-y-1">
+                                    <p className="font-bold mb-1">Calculation Notes:</p>
+                                    <ul className="list-disc list-outside ml-3 space-y-1 text-blue-700">
+                                        <li><strong>K_fluid recommendation:</strong> Use 0.026 W/m·K for standard air gaps.</li>
+                                        <li><strong>Geometry assumption:</strong> Open Ratio (φ) calculations are based on square hole geometry.</li>
+                                        <li><strong>Model used:</strong> In-plane conductivity uses a Series-Parallel Impedance Model to account for bottlenecks.</li>
+                                        <li><strong>Reorder:</strong> Drag the vertical grip icon on the left to reorder layers.</li>
+                                        <li><strong>Inputs:</strong> Values cannot be negative.</li>
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="space-y-6">
+                            <div className="bg-slate-900 text-white rounded-2xl shadow-xl p-6 relative overflow-hidden">
+                                <div className="absolute top-0 right-0 p-8 opacity-5">
+                                    <Icon name="zap" size={120}/>
+                                </div>
+                                <h2 className="text-slate-500 text-[10px] font-bold uppercase tracking-widest mb-6">Stacked Results</h2>
+                                <div className="space-y-8 relative z-10">
+                                    <div>
+                                        <div className="text-slate-400 text-xs mb-1 flex items-center gap-1"><Icon name="arrow-down-up" size={12}/> Effective K_axial (Kz)</div>
+                                        <div className="text-4xl font-bold tracking-tight font-mono">{results.finalKz.toFixed(4)} <span className="text-sm font-normal text-slate-500 ml-1 font-sans">W/m·K</span></div>
+                                    </div>
+                                    <div>
+                                        <div className="text-slate-400 text-xs mb-1 flex items-center gap-1"><Icon name="arrow-right-left" size={12}/> Effective K_inplane (Kxy)</div>
+                                        <div className="text-4xl font-bold tracking-tight text-emerald-400 font-mono">{results.finalKxy.toFixed(4)} <span className="text-sm font-normal text-slate-500 ml-1 font-sans">W/m·K</span></div>
+                                    </div>
+                                    <div className="pt-6 border-t border-slate-800 flex justify-between items-center text-sm">
+                                        <div>
+                                            <div className="text-slate-500 text-[10px] uppercase font-bold tracking-tighter">Total Thickness</div>
+                                            <div className="text-lg font-bold font-mono">{results.totalT.toFixed(2)} <span className="text-xs font-normal font-sans">mm</span></div>
+                                        </div>
+                                        <div className="text-right">
+                                            <div className="text-slate-500 text-[10px] uppercase font-bold tracking-tighter">Anisotropy Ratio</div>
+                                            <div className="text-lg font-bold text-amber-400 font-mono">{(results.finalKxy / (results.finalKz || 1)).toFixed(2)}x</div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 relative">
+                                <h2 className="font-bold mb-4 flex items-center gap-2 text-slate-700"><Icon name="eye" size={16}/> Stack Visualization</h2>
+                                <div className="flex gap-4 min-h-[350px]">
+                                    {/* Ruler / Scale */}
+                                    <div className="w-12 border-r border-slate-100 flex flex-col justify-between text-[10px] text-slate-400 font-mono py-1 select-none text-right pr-2">
+                                        <span className="whitespace-nowrap">0.00 mm</span>
+                                        <div className="h-full relative flex flex-col justify-center items-center opacity-30 w-full pr-1">
+                                            <div className="w-[1px] h-full bg-slate-200 absolute right-0"></div>
+                                            <span className="rotate-90 whitespace-nowrap font-sans tracking-widest text-[8px] origin-center">THICKNESS</span>
+                                        </div>
+                                        <span className="whitespace-nowrap">{results.totalT.toFixed(2)} mm</span>
+                                    </div>
+                                    
+                                    <div className="flex-1 flex flex-col gap-1.5">
+                                        {results.processedLayers.map((layer, idx) => {
+                                            const dotSize = layer.phiValue > 0 ? (24 * (1 - Math.sqrt(layer.phiValue))) : 0;
+                                            return (
+                                                <div 
+                                                    key={layer.id} 
+                                                    className={`preview-layer rounded-lg border border-slate-200/50 flex flex-col items-center justify-center relative group shadow-sm transition-all hover:ring-2 ring-blue-500 ring-offset-1 ${layer.color}`} 
+                                                    style={{
+                                                        flexGrow: layer.t, 
+                                                        minHeight: '20px',
+                                                        backgroundImage: layer.phiValue > 0 ? `radial-gradient(#00000033 1px, transparent 1px)` : 'none',
+                                                        backgroundSize: `${dotSize}px ${dotSize}px`,
+                                                        backgroundPosition: 'center center'
+                                                    }}
+                                                >
+                                                    <div className="bg-white/80 backdrop-blur-sm px-2 py-0.5 rounded text-[9px] font-bold border border-white/50 z-10 truncate max-w-[90%] pointer-events-none">
+                                                        {layer.name}
+                                                    </div>
+                                                    
+                                                    {/* Tooltip */}
+                                                    <div className="absolute right-[105%] top-1/2 -translate-y-1/2 w-56 bg-slate-900 text-white rounded-xl shadow-2xl p-3 opacity-0 group-hover:opacity-100 transition-all pointer-events-none z-[100] border border-slate-700 scale-95 group-hover:scale-100 origin-right invisible group-hover:visible shadow-blue-900/20">
+                                                        <div className="text-blue-400 font-bold text-xs border-b border-slate-700 pb-2 mb-2 uppercase flex justify-between tracking-wide">
+                                                            <span>Layer Info</span>
+                                                            <span className="text-slate-500 font-mono">#{idx+1}</span>
+                                                        </div>
+                                                        <div className="space-y-1.5 text-[11px]">
+                                                            <div className="flex justify-between items-center"><span className="text-slate-400">Name:</span> <span className="font-semibold">{layer.name}</span></div>
+                                                            <div className="flex justify-between items-center"><span className="text-slate-400">Thick:</span> <span className="font-mono">{layer.t.toFixed(2)} mm</span></div>
+                                                            <div className="flex flex-col pt-1.5 mt-1 border-t border-slate-800 gap-1.5">
+                                                                <div className="flex justify-between items-center">
+                                                                    <span className="text-slate-400">K_axial:</span> 
+                                                                    <span className="font-mono text-emerald-400 font-bold whitespace-nowrap">
+                                                                        {layer.kz.toFixed(4)} <span className="text-[9px] font-sans opacity-60 ml-0.5 font-normal">W/m·K</span>
+                                                                    </span>
+                                                                </div>
+                                                                <div className="flex justify-between items-center">
+                                                                    <span className="text-slate-400">K_inplane:</span> 
+                                                                    <span className="font-mono text-emerald-400 font-bold whitespace-nowrap">
+                                                                        {layer.kxy.toFixed(4)} <span className="text-[9px] font-sans opacity-60 ml-0.5 font-normal">W/m·K</span>
+                                                                    </span>
+                                                                </div>
+                                                            </div>
+                                                            <div className="flex justify-between items-center pt-1 border-t border-slate-800"><span className="text-slate-400">Open Ratio φ:</span> <span className="font-mono text-blue-300">{(layer.phiValue * 100).toFixed(1)}%</span></div>
+                                                        </div>
+                                                        <div className="absolute top-1/2 -translate-y-1/2 left-full w-0 h-0 border-t-[6px] border-t-transparent border-b-[6px] border-b-transparent border-l-[6px] border-l-slate-900"></div>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                                <div className="mt-6 flex flex-wrap items-center gap-4 text-[10px] text-slate-400 border-t border-slate-100 pt-4">
+                                    <div className="flex items-center gap-1.5"><div className="w-2.5 h-2.5 bg-slate-200 rounded shadow-sm"></div> Solid</div>
+                                    <div className="flex items-center gap-1.5"><div className="w-2.5 h-2.5 bg-slate-200 rounded shadow-sm" style={{backgroundImage: 'radial-gradient(#000 0.5px, transparent 0.5px)', backgroundSize: '3px 3px'}}></div> Perforated</div>
+                                    <div className="ml-auto flex items-center gap-1"><Icon name="mouse-pointer-2" size={10}/> Hover for details</div>
+                                </div>
+                            </div>
+                        </div>
+                    </main>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
